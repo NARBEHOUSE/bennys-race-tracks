@@ -74,6 +74,25 @@ RT.ui = (function () {
 
   function ctx() { return overlayOn ? 'menu' : 'game'; }
   let choice = null, choiceStatus = null, spaceBraking = false, choiceMode = isOneSwitch();
+  const lane = window.NarbeLanePilot;
+  const useLane = () => lane.activeMode('hold');
+  const drive = lane.install({
+    saved:() => 'hold', menu:() => choice, step:code => code === 'Space',
+    unlock:() => AU.resume(), drivers:() => [G.laneDecision()],
+    ready:() => G.getPhase() === 'racing',
+    indicate(_, direction, taps) {
+      if (isOneSwitch()) { armedDir = direction; paintDirScan(); }
+      if (taps) showHoldRing(taps / 3);
+      else hideHoldRing();
+    },
+    stopSteer() { pointerSteering = false; G.setSteerHold(0); hideHoldRing(); },
+    commit:(_, n) => G.setLaneTarget(n), pause:openPause
+  });
+  function schemeHelp() {
+    if (useLane()) return lane.describe();
+    return isOneSwitch() ? 'One switch. Hold ' + lane.label('Enter') + ' to steer. Release to switch sides.'
+      : 'Two switches. Hold ' + lane.label('Space') + ' for left or ' + lane.label('Enter') + ' for right.';
+  }
   function itemId(it){return it.scanId;}
   function syncChoice(fresh=false){
     if(!overlayOn){choice?.sync(null);return;}
@@ -201,7 +220,7 @@ RT.ui = (function () {
     AU.menuSelect();
     const beforeContext=choice?.context?.key, beforeId=choice?.getState().id;
     if (typeof it.action === 'function') it.action();
-    if(it.value!==undefined && choice?.active && choice.context?.key===beforeContext && choice.getState().id===beforeId) choice.announce();
+    if(it.value!==undefined && !it.announcesOutcome && choice?.active && choice.context?.key===beforeContext && choice.getState().id===beforeId) choice.announce();
   }
 
   /* ── Auto scan ────────────────────────────────────────────────────────── */
@@ -226,8 +245,9 @@ RT.ui = (function () {
     $('overlayTitle').innerHTML = meta.title || '';
     $('overlaySub').innerHTML = meta.sub || '';
     $('overlayStats').innerHTML = meta.stats || '';
-    $('overlayHint').innerHTML = meta.hint ||
-      '<strong>SPACE</strong> to scan &bull; <strong>ENTER</strong> to select';
+    if (meta.hint) $('overlayHint').innerHTML = meta.hint;
+    else $('overlayHint').textContent = (isOneSwitch() ? 'Auto Scan' : lane.label('Space') + ' to scan') +
+      ' · ' + lane.label('Enter') + ' to select';
 
     items = meta.items || [];
     if (meta.startIndex !== undefined) index = meta.startIndex;
@@ -263,7 +283,7 @@ RT.ui = (function () {
     title: () => ({
       art: '🏁',
       title: "Benny's Race Tracks",
-      sub: 'Steer with a single switch. The game tells you which way to go.',
+      sub: useLane() ? lane.escape(lane.describe()) : 'Steer with a single switch. The game tells you which way to go.',
       items: [
         { label: '🏎️ Play Game', speech: 'Play Game', action: () => setScreen('mode') },
         { label: '❓ How to Play', speech: 'How to Play', action: () => setScreen('howto') },
@@ -354,30 +374,19 @@ RT.ui = (function () {
     howto: () => ({
       art: '❓',
       title: 'How to Play',
-      sub:
-        '<b>Hold</b> to move across the road. <b>Let go</b> and it stops and settles into the nearest lane.' +
-        '<br><br>' +
-        (isOneSwitch()
-          ? '<b>One switch</b> (Auto Scan is on). Only <b>ENTER</b> plays. The panel at the side of the screen shows which way the next press will go. <b>Hold ENTER</b> and the car moves that way. Each time you let go, the <b>other</b> side arms — so a quick tap barely moves you and simply swaps direction.'
-          : '<b>Two switches</b> (Auto Scan is off). Hold <b>SPACE</b> to move left, hold <b>ENTER</b> to move right.') +
-        '<br><br><b>Mouse or touch:</b> move the pointer, or touch and drag, and the car goes to that lane.' +
-        '<br><br>Drive through the <b>green doorways</b> — those lanes are always clear.' +
-        '<br><br>To pause: <b>hold ENTER</b>.',
+      sub: lane.escape(schemeHelp()) + '<br><br>Drive through the <b>green doorways</b> to avoid obstacles.' +
+        '<br><br><b>Mouse or touch:</b> choose a lane or move across the road.' +
+        (useLane() ? '' : '<br><br>To pause, hold ' + lane.escape(lane.label('Enter')) + ' for 5 seconds.'),
       items: [
-        { label: '🔁 Switch to ' + (isOneSwitch() ? 'Two Switches' : 'One Switch'),
+        { id: 'switch-mode', label: '🔁 Switch to ' + (isOneSwitch() ? 'Two Switches' : 'One Switch'),
           speech: 'Switch to ' + (isOneSwitch() ? 'two switches' : 'one switch'),
           action: () => {
             const s = U.sm();
-            if (s) s.toggleAutoScan();   // Auto Scan is the control scheme
-            G.setCueSpeech(!isOneSwitch());
-            refresh();
-            U.speak(isOneSwitch() ? 'One switch. Enter plays the game.' : 'Two switches. Space left, Enter right.');
+            if (s) s.toggleAutoScan();
           } },
         { label: '← Back', speech: 'Back', action: () => setScreen('title') }
       ],
-      speech: isOneSwitch()
-        ? 'How to play. Hold Enter and the car moves the way the side panel shows. Let go and the other direction arms, so a quick tap swaps sides.'
-        : 'How to play. Hold Space to move left, hold Enter to move right. Let go and the car settles into the nearest lane.'
+      speech:'How to play. ' + schemeHelp() + (useLane() ? '' : ' Hold ' + lane.label('Enter') + ' for five seconds to pause.')
     }),
 
     settings: () => {
@@ -406,18 +415,11 @@ RT.ui = (function () {
               U.speak('Direction help, ' + CUE_SPEECH[G.getCueLevel()]);
             } },
           // Auto Scan doubles as the control scheme, so say so out loud.
-          { label: 'Auto Scan', value: autoScan ? 'On — One Switch' : 'Off — Two Switches',
-            speech: autoScan
-              ? 'Auto Scan on. One switch: Enter plays the game.'
-              : 'Auto Scan off. Two switches: Space is left, Enter is right.',
+          { label: 'Auto Scan', value: autoScan ? 'On — One Switch' : 'Off — Two Switches', announcesOutcome:true,
+            speech: 'Auto Scan ' + (autoScan ? 'on. ' : 'off. ') + schemeHelp(),
             action: () => {
               if (!s) return;
               s.toggleAutoScan();
-              G.setCueSpeech(!isOneSwitch());
-              refresh();
-              U.speak(s.getSettings().autoScan
-                ? 'Auto scan on. One switch. Enter plays the game.'
-                : 'Auto scan off. Two switches. Space left, Enter right.');
             } },
           { label: 'Scan Speed', value: (speed / 1000) + 's',
             speech: 'Scan Speed, ' + (speed / 1000) + ' seconds',
@@ -449,7 +451,7 @@ RT.ui = (function () {
       items: [
         { label: '▶ Continue', speech: 'Continue', action: resumeRace },
         { label: '🔄 Restart', speech: 'Restart', action: startRun },
-        { label: '🏠 Main Menu', speech: 'Main Menu', action: () => { G.quitToMenu(); setScreen('title'); } },
+        { label: '🏠 Main Menu', speech: 'Main Menu', action: () => { drive.stop(); G.quitToMenu(); setScreen('title'); } },
         { label: '🆘 Help', speech: 'Help', action: () => NarbeCommunicationSpeech.help(() => U.speak('I need help')) }
       ],
       speech: 'Paused. Continue, Restart, Main Menu, or Help.'
@@ -519,6 +521,7 @@ RT.ui = (function () {
     stopDirScan();
     G.setCueSpeech(!isOneSwitch());
     G.startRun({ mode: sel.mode, vehicle: sel.vehicle, level: sel.level });
+    drive.start(1);
     armedDir = -1;
     if (isOneSwitch()) startDirScan();
     // No announcement here on purpose. The objective is already read out when
@@ -528,6 +531,7 @@ RT.ui = (function () {
 
   function openPause() {
     if (ctx() !== 'game' || !G.isRacing()) return;
+    drive.suspend();
     G.pause();
     // The switch is still held — that 5-second hold is how we got here — so
     // swallow its repeat and its release. Capture before clearKeys() wipes it.
@@ -541,7 +545,9 @@ RT.ui = (function () {
     showOverlay(false);
     clearKeys();
     G.resume();
+    drive.resume();
     if (isOneSwitch()) startDirScan();
+    else stopDirScan();
     U.speak('Go');
   }
 
@@ -612,11 +618,7 @@ RT.ui = (function () {
     $('dirScan').classList.remove('on');
   }
 
-  /**
-   * Static — it only ever changes in response to a press, never on a timer.
-   * A cycling indicator meant the player had to wait for the right moment;
-   * this way the choice is always theirs to make whenever they're ready.
-   */
+  // Shared by tap steering and native hold steering.
   function paintDirScan() {
     const match = (armedDir === cueNeeded && cueNeeded !== 0 && cueLive);
     const l = $('dirLeft'), r = $('dirRight');
@@ -705,6 +707,7 @@ RT.ui = (function () {
   }
 
   function onFinish(result) {
+    drive.stop();
     lastResult = result;
     clearCue();
     stopDirScan();
@@ -787,7 +790,7 @@ RT.ui = (function () {
    * vehicle reaches a clear lane and the cue goes quiet.
    */
   function applySteer() {
-    if (ctx() !== 'game') { G.setSteerHold(0); return; }
+    if (ctx() !== 'game' || drive.active()) { G.setSteerHold(0); return; }
     if (isOneSwitch()) {
       // Only Enter drives, and it goes whichever way is currently armed.
       // Available at any point in the race, not just at obstacles.
@@ -806,6 +809,7 @@ RT.ui = (function () {
       return;
     }
     if (!isSwitchKey(e.code)) return;
+    if (drive.active()) return;
     e.preventDefault();
     const k = normKey(e.code);
     if (ignoreUntilRelease[k]) return;   // still holding the switch that opened this menu
@@ -823,7 +827,9 @@ RT.ui = (function () {
           stopAutoScan();          // hand the cursor to the hold-repeat alone
           step(-1);
           const s = U.sm();
-          backRepeatTimer = setInterval(() => step(-1), s ? s.getScanInterval() : SCAN_BACK_REPEAT);
+          if (s?.getSettings().repeatWhileHeld !== 'once') {
+            backRepeatTimer = setInterval(() => step(-1), s ? s.getScanInterval() : SCAN_BACK_REPEAT);
+          }
         }, SCAN_BACK_HOLD);
       }
     } else {
@@ -833,7 +839,7 @@ RT.ui = (function () {
   }
 
   function onKeyUp(e) {
-    if (!isSwitchKey(e.code)) return;
+    if (!isSwitchKey(e.code) || drive.active()) return;
     e.preventDefault();
     const k = normKey(e.code);
     if (ignoreUntilRelease[k]) { ignoreUntilRelease[k] = false;choice?.setInputHeld(keyDown.Space||keyDown.Enter||ignoreUntilRelease.Space||ignoreUntilRelease.Enter); return; }
@@ -862,16 +868,21 @@ RT.ui = (function () {
     if (isOneSwitch()) flipArmed();
   }
 
-  /**
-   * The shared scan-manager swallows key-ups that were too short to count as a
-   * deliberate press. Without this the game would never see the release and the
-   * car would steer forever, so treat a cancelled press as a full release.
-   */
-  function onInputCancelled() {
-    choice?.cancelInput();spaceBraking=false;clearTimeout(backHoldTimer);clearInterval(backRepeatTimer);backHoldTimer=backRepeatTimer=null;didBackHold=false;
-    keyDown.Space = false;
-    keyDown.Enter = false;
-    hideHoldRing();
+  // A cancelled switch may not commit a choice, swap the armed direction or
+  // stop steering owned by a different key.
+  function onInputCancelled(e) {
+    const k = normKey(e?.detail?.code);
+    if (!isSwitchKey(k)) { clearKeys(); return; }
+    keyDown[k] = ignoreUntilRelease[k] = false;
+    if (k === 'Space') {
+      choice?.cancelInput();
+      spaceBraking=false;
+      clearTimeout(backHoldTimer); backHoldTimer=null;
+      clearInterval(backRepeatTimer); backRepeatTimer=null; didBackHold=false;
+    } else {
+      hideHoldRing();
+    }
+    choice?.setInputHeld(keyDown.Space || keyDown.Enter);
     applySteer();
   }
 
@@ -880,7 +891,7 @@ RT.ui = (function () {
   function tick(dt) {
     if (ctx() !== 'game') return;
 
-    if (!G.isRacing()) return;
+    if (!G.isRacing() || drive.active()) return;
 
     const held = keyDown.Enter ? keyDownAt.Enter : 0;
     if (!held) { hideHoldRing(); return; }
@@ -929,7 +940,21 @@ RT.ui = (function () {
 
     // Keep menus in sync if the hub changes scan settings while we're open.
     const s = U.sm();
-    if (s && s.subscribe) s.subscribe(() => {if(choiceMode!==isOneSwitch()){choiceMode=isOneSwitch();clearTimeout(backHoldTimer);clearInterval(backRepeatTimer);backHoldTimer=backRepeatTimer=null;if(keyDown.Space)didBackHold=true;}if(screen==='settings')refresh();else restartAutoScan();});
+    if (s && s.subscribe) s.subscribe(() => {
+      const changed = choiceMode !== isOneSwitch();
+      if (changed) {
+        choiceMode = isOneSwitch();
+        G.setCueSpeech(!choiceMode);
+        clearTimeout(backHoldTimer);
+        clearInterval(backRepeatTimer);
+        backHoldTimer = backRepeatTimer = null;
+        if (keyDown.Space) didBackHold = true;
+      }
+      if (screen === 'settings' || (changed && screen === 'howto')) {
+        refresh();
+        if (changed && choiceMode) U.speak(schemeHelp());
+      } else restartAutoScan();
+    });
 
     setScreen('title');
     // Voices load asynchronously; re-announce once they're ready.

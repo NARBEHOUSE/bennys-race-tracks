@@ -714,7 +714,7 @@ RT.game = (function () {
    * switch steering rather than teleporting between lanes.
    */
   function setLaneTarget(lane) {
-    if (!player || phase !== 'racing') return;
+    if (!player || (phase !== 'racing' && !(phase === 'countdown' && window.NarbeDrivingTap?.active()))) return;
     player.targetLane = U.clamp(Math.round(lane), 0, LANE_COUNT - 1);
   }
 
@@ -729,6 +729,10 @@ RT.game = (function () {
       x: +player.x.toFixed(3),
       laneCentre: laneX(player.targetLane)
     };
+  }
+
+  function laneDecision() {
+    return {lane:laneOf(player.x), target:player.targetLane, min:0, max:LANE_COUNT - 1};
   }
 
   /* ── Preview turntable (vehicle-select screen) ────────────────────────── */
@@ -1473,6 +1477,7 @@ RT.game = (function () {
 
   function update(dt) {
     if (!world) return;
+    if ((phase === 'racing' || phase === 'countdown') && window.NarbeDrivingTap?.blocked(dt)) return;
 
     if (phase === 'attract') {
       updateAttractCamera(dt);
@@ -1811,7 +1816,7 @@ RT.game = (function () {
     init, loadAttract, startRun, quitToMenu, disposeRun,
     pause, resume, update,
     isRacing, getPhase,
-    setSteerHold, getSteerHold, setLaneTarget, getCuedDirection, getLaneInfo,
+    setSteerHold, getSteerHold, setLaneTarget, getCuedDirection, getLaneInfo, laneDecision,
     getCueLevel, setCueLevel, cycleCueLevel, setCueSpeech,
     setPreview,
     getProgress, unlockedFor, resetProgress, bestTime,
